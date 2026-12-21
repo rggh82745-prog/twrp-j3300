@@ -1,0 +1,45 @@
+name: Build TWRP
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: ubuntu:20.04
+    timeout-minutes: 300
+    steps:
+      - name: Install tools
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y git curl ca-certificates python2 python-is-python2 python3 build-essential bc bison flex zip unzip rsync libncurses5 libssl-dev libxml2-utils
+      - uses: actions/checkout@v4
+        with:
+          path: tree
+      - name: Download TWRP sources
+        run: |
+          git config --global user.name builder
+          git config --global user.email builder@example.com
+          git config --global color.ui false
+          curl -sSL https://storage.googleapis.com/git-repo-downloads/repo -o repo
+          mkdir twrp && cd twrp
+          python3 ../repo init --depth=1 -u https://github.com/minimal-manifest-twrp/platform_manifest_twrp_omni.git -b twrp-9.0
+          python3 ../repo sync -c -j4 --no-clone-bundle --no-tags
+      - name: Build recovery
+        shell: bash
+        run: |
+          mkdir -p twrp/device/samsung/j3y17qltecmcc
+          cp -r tree/. twrp/device/samsung/j3y17qltecmcc/
+          cd twrp
+          export ALLOW_MISSING_DEPENDENCIES=true LC_ALL=C USER=root
+          source build/envsetup.sh
+          lunch omni_j3y17qltecmcc-eng
+          mka recoveryimage
+          cd out/target/product/j3y17qltecmcc
+          printf 'SEANDROIDENFORCE' >> recovery.img
+          tar -cf twrp-j3y17qltecmcc.tar recovery.img
+          ls -l recovery.img
+      - uses: actions/upload-artifact@v4
+        with:
+          name: twrp-j3y17qltecmcc
+          path: |
+            twrp/out/target/product/j3y17qltecmcc/recovery.img
+            twrp/out/target/product/j3y17qltecmcc/twrp-j3y17qltecmcc.tar

@@ -1,50 +1,151 @@
+
 name: Build TWRP
-on: workflow_dispatch
+
+on:
+  workflow_dispatch:
+
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     timeout-minutes: 300
+
     steps:
       - name: Free up disk space
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /usr/local/share/boost "$AGENT_TOOLSDIRECTORY" || true
-          sudo docker image prune --all --force || true
+          sudo rm -rf /usr/share/dotnet
+          sudo rm -rf /usr/local/lib/android
+          sudo rm -rf /opt/ghc
+          sudo rm -rf /usr/local/share/boost
           df -h
-      - name: Install tools
+
+      - name: Install Java 8
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '8'
+
+      - name: Install build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y git curl ca-certificates python3 build-essential bc bison flex zip unzip rsync libssl-dev libxml2-utils
-          sudo apt-get install -y libtinfo5 || sudo apt-get install -y libtinfo6
-          sudo ln -sf /usr/lib/x86_64-linux-gnu/libtinfo.so.6 /usr/lib/x86_64-linux-gnu/libtinfo.so.5 || true
-      - uses: actions/checkout@v4
+
+          sudo apt-get install -y \
+            git curl ca-certificates \
+            python3 python3-pip \
+            build-essential \
+            bc bison flex \
+            zip unzip rsync \
+            libssl-dev \
+            libxml2-utils \
+            libncurses5-dev \
+            libncursesw5-dev \
+            liblz4-tool \
+            lzop \
+            squashfs-tools \
+            ccache
+
+      - name: Checkout device tree
+        uses: actions/checkout@v4
         with:
           path: tree
+
       - name: Download TWRP sources
         run: |
           git config --global user.name builder
           git config --global user.email builder@example.com
           git config --global color.ui false
-          curl -sSL https://storage.googleapis.com/git-repo-downloads/repo -o repo
-          mkdir twrp && cd twrp
-          python3 ../repo init --depth=1 -u https://github.com/minimal-manifest-twrp/platform_manifest_twrp_omni.git -b twrp-9.0
-          python3 ../repo sync -c -j4 --no-clone-bundle --no-tags
+
+          curl -sSL \
+            https://storage.googleapis.com/git-repo-downloads/repo \
+            -o repo
+
+          chmod +x repo
+
+          mkdir twrp
+          cd twrp
+
+          python3 ../repo init \
+            --depth=1 \
+            -u https://github.com/minimal-manifest-twrp/platform_manifest_twrp_omni.git \
+            -b twrp-9.0
+
+          python3 ../repo sync \
+            -c -j4 \
+            --no-clone-bundle \
+            --no-tags
+
+      - name: Prepare device tree
+        shell: bash
+        run: |
+          set -e
+
+          mkdir -p twrp/device/samsung/j3y17qltecmcc
+
+          rsync -a --exclude='.git' \
+            tree/ \
+            twrp/device/samsung/j3y17qltecmcc/
+
+      - name: Fix Python compatibility
+        shell: bash
+        run: |
+          set -e
+          cd twrp
+
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path("build/make/tools/check_radio_versions.py")
+          source = path.read_text()
+
+          old = """print "*** Error opening \\"%s.sha1\\"; can't verify %s" % (fn, key)"""
+          new = """print("*** Error opening \\"%s.sha1\\"; can't verify %s" % (fn, key))"""
+
+          if old in source:
+              source = source.replace(old, new, 1)
+              path.write_text(source)
+              print("Fixed Python 2 print syntax.")
+          else:
+              print("Expected Python statement not found; checking syntax.")
+
+          PY
+
+          python3 -m py_compile \
+            build/make/tools/check_radio_versions.py
+
       - name: Build recovery
         shell: bash
         run: |
-          mkdir -p twrp/device/samsung/j3y17qltecmcc
-          cp -r tree/. twrp/device/samsung/j3y17qltecmcc/
+          set -e
           cd twrp
-          export ALLOW_MISSING_DEPENDENCIES=true LC_ALL=C USER=root
+
+          export ALLOW_MISSING_DEPENDENCIES=true
+          export LC_ALL=C
+          export USER=root
+
           source build/envsetup.sh
+
           lunch omni_j3y17qltecmcc-eng
+
           mka recoveryimage
+
           cd out/target/product/j3y17qltecmcc
+
+          test -f recovery.img
+
           printf 'SEANDROIDENFORCE' >> recovery.img
+
           tar -cf twrp-j3y17qltecmcc.tar recovery.img
-          ls -l recovery.img
-      - uses: actions/upload-artifact@v4
+
+          ls -lh recovery.img
+          ls -lh twrp-j3y17qltecmcc.tar
+
+          tar -tf twrp-j3y17qltecmcc.tar
+
+      - name: Upload recovery
+        uses: actions/upload-artifact@v4
         with:
-          name: twrp-j3y17qltecmcc
+          name: twrp-j3300-chc-android9
           path: |
             twrp/out/target/product/j3y17qltecmcc/recovery.img
             twrp/out/target/product/j3y17qltecmcc/twrp-j3y17qltecmcc.tar
+          if-no-files-found: error
+          retention-days: 14

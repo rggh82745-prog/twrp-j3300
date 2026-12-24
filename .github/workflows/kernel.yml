@@ -1,0 +1,44 @@
+name: Build Kernel
+on: workflow_dispatch
+jobs:
+  kernel:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: tree
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison flex libssl-dev python2 build-essential
+          sudo ln -sf /usr/bin/python2 /usr/local/bin/python
+      - name: Get source and toolchain
+        run: |
+          git clone --depth=1 -b lineage-16.0 https://github.com/ttefke/android_kernel_samsung_gta2xlwifi kernel
+          git clone --depth=1 -b android-9.0.0_r1 https://android.googlesource.com/platform/prebuilts/gcc/linux-x86/arm/arm-linux-androideabi-4.9 gcc
+      - name: Build zImage
+        run: |
+          cd kernel
+          export ARCH=arm CROSS_COMPILE=$GITHUB_WORKSPACE/gcc/bin/arm-linux-androideabi-
+          make msm8937_sec_defconfig VARIANT_DEFCONFIG=msm8937_sec_j3y17qlte_chncmcc_defconfig SELINUX_DEFCONFIG=selinux_defconfig
+          grep -E "J3Y17|DEFEX|ALWAYS_" .config || true
+          make -j$(nproc) zImage
+      - name: Append stock device trees
+        run: |
+          python3 - <<'PY'
+          stock = open('tree/prebuilt/kernel','rb').read()
+          i = stock.find(b'\xd0\x0d\xfe\xed')
+          while i >= 0:
+              size = int.from_bytes(stock[i+4:i+8],'big'); ver = int.from_bytes(stock[i+20:i+24],'big')
+              if ver == 17 and 1000 < size <= len(stock) - i:
+                  break
+              i = stock.find(b'\xd0\x0d\xfe\xed', i+1)
+          assert i > 0, 'no dtb found'
+          z = open('kernel/arch/arm/boot/zImage','rb').read()
+          open('zImage-dtb','wb').write(z + stock[i:])
+          print(len(z), len(stock) - i)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zImage-dtb
+          path: zImage-dtb

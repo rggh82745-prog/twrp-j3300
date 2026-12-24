@@ -22,7 +22,8 @@ jobs:
           export ARCH=arm CROSS_COMPILE=$GITHUB_WORKSPACE/gcc/bin/arm-linux-androideabi-
           make msm8937_sec_defconfig VARIANT_DEFCONFIG=msm8937_sec_j3y17qlte_chncmcc_defconfig SELINUX_DEFCONFIG=selinux_defconfig
           grep -E "J3Y17|DEFEX|ALWAYS_" .config || true
-          make -j$(nproc) HOSTCC="gcc -fcommon" zImage
+                    make -k -j$(nproc) HOSTCC="gcc -fcommon" zImage > build.log 2>&1 || true
+          if [ ! -f arch/arm/boot/zImage ]; then grep -nE "error:|Error [0-9]|No such file|undefined reference" build.log | head -60; exit 1; fi
       - name: Append stock device trees
         run: |
           python3 - <<'PY'

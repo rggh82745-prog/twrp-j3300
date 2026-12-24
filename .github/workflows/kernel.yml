@@ -19,11 +19,11 @@ jobs:
       - name: Build zImage
         run: |
           cd kernel
+          sed -i 's/^int assistive_light = 0;/static int assistive_light = 0;/' drivers/leds/leds-ktd2692.c
           export ARCH=arm CROSS_COMPILE=$GITHUB_WORKSPACE/gcc/bin/arm-linux-androideabi-
-          make msm8937_sec_defconfig VARIANT_DEFCONFIG=msm8937_sec_j3y17qlte_chncmcc_defconfig SELINUX_DEFCONFIG=selinux_defconfig
-          grep -E "J3Y17|DEFEX|ALWAYS_" .config || true
-                    make -k -j$(nproc) HOSTCC="gcc -fcommon" zImage > build.log 2>&1 || true
-          if [ ! -f arch/arm/boot/zImage ]; then grep -nE "error:|Error [0-9]|No such file|undefined reference" build.log | head -60; exit 1; fi
+          make O=$GITHUB_WORKSPACE/out msm8937_sec_defconfig VARIANT_DEFCONFIG=msm8937_sec_j3y17qlte_chncmcc_defconfig SELINUX_DEFCONFIG=selinux_defconfig
+          make O=$GITHUB_WORKSPACE/out -k -j$(nproc) HOSTCC="gcc -fcommon" zImage > build.log 2>&1 || true
+          if [ ! -f $GITHUB_WORKSPACE/out/arch/arm/boot/zImage ]; then grep -nE "error:|Error [0-9]|No such file|undefined reference" build.log | head -60; exit 1; fi
       - name: Append stock device trees
         run: |
           python3 - <<'PY'
@@ -35,7 +35,7 @@ jobs:
                   break
               i = stock.find(b'\xd0\x0d\xfe\xed', i+1)
           assert i > 0, 'no dtb found'
-          z = open('kernel/arch/arm/boot/zImage','rb').read()
+          z = open('out/arch/arm/boot/zImage','rb').read()
           open('zImage-dtb','wb').write(z + stock[i:])
           print(len(z), len(stock) - i)
           PY
